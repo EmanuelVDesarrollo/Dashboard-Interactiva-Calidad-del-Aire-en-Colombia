@@ -16,7 +16,9 @@ from scipy import stats
 RUTA_DATOS = Path(__file__).parent / 'dataset.csv'
 NORMA_COLOMBIA = 25   # µg/m³, norma anual colombiana (Res. 2254/2017)
 GUIA_OMS = 5          # µg/m³, guía anual OMS 2021
-CATEGORIAS = ['Bajo (≤10)', 'Moderado (10-15]', 'Alto (15-25]', 'Excede norma (>25)']
+NORMA_PM10 = 50       # µg/m³, norma anual colombiana para partículas gruesas (Res. 2254/2017)
+UNIDAD = 'microgramos por m³ de aire'
+CATEGORIAS = ['Bajo\n(hasta 10)', 'Moderado\n(10 a 15)', 'Alto\n(15 a 25)', 'Supera la norma\n(más de 25)']
 
 def mostrar(fig):
     """Muestra la figura en Streamlit y la cierra para liberar memoria."""
@@ -98,7 +100,7 @@ if f.empty:
 st.header('1. Exploración de datos')
 c1, c2, c3, c4 = st.columns(4)
 c1.metric('Registros (estación-año)', f'{len(f):,}'.replace(',', '.'))
-c2.metric('PM2.5 promedio (µg/m³)', f"{f['Promedio'].mean():.2f}")
+c2.metric('Partículas finas, promedio (µg/m³)', f"{f['Promedio'].mean():.2f}")
 c3.metric('Desviación estándar (µg/m³)', f"{f['Promedio'].std():.2f}" if len(f) > 1 else 'n/d',
           help='Qué tanto se alejan los valores del promedio: más alta = más desigualdad entre estaciones.')
 c4.metric('Superan la norma de 25 µg/m³', f"{(f['Promedio'] > NORMA_COLOMBIA).mean() * 100:.1f} %")
@@ -115,7 +117,7 @@ st.download_button('Descargar datos filtrados (CSV)', f[cols_tabla].to_csv(index
 # ----------------------------------------------------------------------------
 st.header('2. Visualizaciones')
 tab1, tab2, tab3, tab4 = st.tabs(['Por tipo de estación', 'Evolución en el tiempo',
-                                  'Relación PM10 vs PM2.5', 'Departamentos'])
+                                  'Polvo grueso y partículas finas', 'Departamentos'])
 
 with tab1:
     fig, ax = plt.subplots(figsize=(8, 4.5))
@@ -125,7 +127,8 @@ with tab1:
     ax.axhline(NORMA_COLOMBIA, color='black', ls='--', lw=1.2, label='Norma de Colombia (25)')
     ax.axhline(GUIA_OMS, color='green', ls=':', lw=1.2, label='Recomendación OMS (5)')
     ax.set(title='Contaminación por partículas finas según el tipo de estación',
-           xlabel='Tipo de estación', ylabel='PM2.5 promedio anual (µg/m³)')
+           xlabel='Tipo de estación de medición', ylabel=f'Partículas finas en el año\n({UNIDAD})')
+    ax.set_xticks(range(len(orden)), [{'Fija': 'Permanente (fija)', 'Indicativa': 'Temporal (indicativa)'}[t] for t in orden])
     ax.legend(loc='upper left')
     mostrar(fig)
     st.caption('Cada caja resume dónde está la mayoría de las estaciones; los puntos rojos son casos excepcionales.')
@@ -133,16 +136,16 @@ with tab1:
 with tab2:
     serie = f.groupby('Año')['Promedio'].agg(['median', 'count'])
     fig, ax = plt.subplots(figsize=(10, 4.5))
-    ax.plot(serie.index, serie['median'], marker='o', color='#1f77b4', label='PM2.5 típico (mediana)')
+    ax.plot(serie.index, serie['median'], marker='o', color='#1f77b4', label='Nivel típico de partículas finas')
     ax.axhline(NORMA_COLOMBIA, color='black', ls='--', lw=1.2, label='Norma de Colombia (25)')
     ax.set(title='¿Ha mejorado el aire? Evolución anual de las partículas finas', xlabel='Año',
-           ylabel='PM2.5 típico (µg/m³)')
+           ylabel=f'Nivel típico de partículas finas\n({UNIDAD})')
     ax2 = ax.twinx()
-    ax2.bar(serie.index, serie['count'], alpha=0.15, color='gray', label='Mediciones disponibles')
-    ax2.set_ylabel('Número de mediciones'); ax2.grid(False)
+    ax2.bar(serie.index, serie['count'], alpha=0.15, color='gray', label='Estaciones que reportaron datos')
+    ax2.set_ylabel('Estaciones que reportaron datos'); ax2.grid(False)
     h1, l1 = ax.get_legend_handles_labels(); h2, l2 = ax2.get_legend_handles_labels()
     ax.legend(h1 + h2, l1 + l2, loc='upper right')
-    ax.set_ylim(bottom=0)
+    ax.set_ylim(0, max(NORMA_COLOMBIA + 5, serie['median'].max() * 1.1))
     mostrar(fig)
     st.caption('Las barras grises muestran que la red de medición creció con los años: parte de la mejora '
                'aparente puede deberse a que hoy se mide en más lugares.')
@@ -155,14 +158,50 @@ with tab3:
         st.info('No hay suficientes estaciones con ambas mediciones para esta selección.')
     else:
         r = ancho['PM10'].corr(ancho['PM2.5'])
-        fig, ax = plt.subplots(figsize=(8, 5))
-        sns.regplot(data=ancho, x='PM10', y='PM2.5', scatter_kws={'alpha': 0.5, 's': 25, 'color': '#4c72b0'},
-                    line_kws={'color': '#d62728'}, ax=ax)
-        ax.set(title='Partículas gruesas (PM10) y finas (PM2.5): suelen subir juntas',
-               xlabel='Partículas gruesas PM10 (µg/m³)', ylabel='Partículas finas PM2.5 (µg/m³)')
+        # Agrupar las estaciones en tres niveles de partículas gruesas para que el mensaje se lea sin interpretar la nube
+        cortes = [0, 30, NORMA_PM10, np.inf]
+        nombres = ['Poco polvo\n(menos de 30)', 'Polvo moderado\n(30 a 50)', 'Mucho polvo:\nsupera la norma (más de 50)']
+        colores = ['#74c476', '#fd8d3c', '#e31a1c']
+        ancho['Nivel'] = pd.cut(ancho['PM10'], cortes, labels=nombres)
+        grupos = ancho.groupby('Nivel', observed=False)['PM2.5'].agg(['mean', 'count'])
+        validos = grupos[grupos['count'] > 0]
+
+        if len(validos) >= 2:
+            bajo, alto = validos['mean'].iloc[0], validos['mean'].iloc[-1]
+            st.markdown(f'#### 💡 Donde hay más polvo grueso en el aire, también hay más partículas finas: '
+                        f'pasan de **{bajo:.0f}** a **{alto:.0f} {UNIDAD}** ({alto / bajo:.1f} veces más).')
+
+        fig, ax = plt.subplots(figsize=(9, 5.2))
+        # El eje se corta en el percentil 99 para que unos pocos valores extremos no aplasten el gráfico
+        x_max = max(ancho['PM10'].quantile(0.99) * 1.1, NORMA_PM10 + 15)
+        limites = [0, 30, NORMA_PM10, x_max]
+        for i, (nombre, color) in enumerate(zip(nombres, colores)):
+            ax.axvspan(limites[i], limites[i + 1], color=color, alpha=0.08, lw=0)
+        ax.scatter(ancho['PM10'], ancho['PM2.5'], s=14, color='gray', alpha=0.3, label='Cada punto: una estación en un año')
+        for i, (nombre, color) in enumerate(zip(nombres, colores)):
+            if grupos.loc[nombre, 'count'] == 0:
+                continue
+            centro = (limites[i] + limites[i + 1]) / 2
+            media = grupos.loc[nombre, 'mean']
+            ax.hlines(media, limites[i], limites[i + 1], color=color, lw=4)
+            ax.annotate(f'{media:.0f}', (centro, media), xytext=(0, 9), textcoords='offset points', ha='center',
+                        fontsize=14, fontweight='bold', color=color,
+                        bbox={'boxstyle': 'round,pad=0.2', 'fc': 'white', 'ec': color})
+            ax.text(centro, 0.97, nombre, transform=ax.get_xaxis_transform(),
+                    ha='center', va='top', fontsize=9, color=color, fontweight='bold')
+        ax.axhline(NORMA_COLOMBIA, color='black', ls='--', lw=1.2, label='Norma de Colombia para partículas finas (25)')
+        ax.plot([], [], color='#444444', lw=4, label='Promedio de partículas finas en cada grupo')
+        ax.set_xlim(0, x_max)
+        ax.set_ylim(0, max(ancho['PM2.5'].quantile(0.99) * 1.3, NORMA_COLOMBIA + 12))
+        ax.set(title='Más polvo grueso, más partículas finas: ambos suelen subir juntos',
+               xlabel=f'Polvo grueso en el aire ({UNIDAD})', ylabel=f'Partículas finas\n({UNIDAD})')
+        ax.legend(loc='lower right', fontsize=8.5, framealpha=0.95)
         mostrar(fig)
-        st.caption(f'{len(ancho)} estaciones-año con ambas mediciones. Asociación entre ambas: {r:.2f} '
-                   '(1 = suben exactamente juntas, 0 = sin relación). Asociación no implica que una cause la otra.')
+        st.caption(f'{len(ancho)} estaciones-año con ambas mediciones. Las líneas de color muestran el promedio de cada '
+                   f'grupo; los puntos grises son las mediciones individuales (se omiten del gráfico unos pocos valores extremos, '
+                   f'pero sí cuentan en los promedios). Grado de asociación: {r:.2f} '
+                   '(1 = suben exactamente juntas, 0 = sin relación). Que suban juntas no prueba que una cause la otra: '
+                   'ambas pueden venir de las mismas fuentes, como el tráfico.')
 
 with tab4:
     top = f.groupby('Departamento')['Promedio'].agg(['mean', 'count'])
@@ -174,7 +213,7 @@ with tab4:
         ax.barh(top.index, top['mean'], color='#e6550d')
         ax.axvline(NORMA_COLOMBIA, color='black', ls='--', lw=1.2, label='Norma de Colombia (25)')
         ax.set(title='Departamentos con más partículas finas (promedio de sus estaciones)',
-               xlabel='PM2.5 promedio (µg/m³)', ylabel='')
+               xlabel=f'Partículas finas, promedio ({UNIDAD})', ylabel='')
         ax.legend(loc='lower right')
         mostrar(fig)
         st.caption('Solo se muestran departamentos con al menos 5 registros, para no sacar conclusiones con muy pocos datos.')
@@ -255,8 +294,8 @@ with g1:
     conteo = pm25['Categoría'].value_counts().reindex(CATEGORIAS)
     fig, ax = plt.subplots(figsize=(6, 4))
     ax.bar(conteo.index, conteo.values / conteo.sum() * 100, color=['#74c476', '#fed976', '#fd8d3c', '#e31a1c'])
-    ax.set(title='¿Qué tan limpio es el aire donde se mide?', xlabel='Nivel de partículas finas (µg/m³)',
-           ylabel='% de las mediciones')
+    ax.set(title='¿Qué tan limpio es el aire donde se mide?', xlabel=f'Nivel de partículas finas ({UNIDAD})',
+           ylabel='% de las mediciones anuales')
     ax.tick_params(axis='x', labelsize=8)
     mostrar(fig)
 with g2:
@@ -265,7 +304,7 @@ with g2:
     ax.plot(anual.index, anual.values, marker='o', color='#1f77b4', label='Nivel típico')
     ax.axhline(NORMA_COLOMBIA, color='black', ls='--', label='Norma de Colombia')
     ax.axhline(GUIA_OMS, color='green', ls=':', label='Recomendación OMS')
-    ax.set(title='El aire ha mejorado desde 2016', xlabel='Año', ylabel='Partículas finas (µg/m³)', ylim=(0, 30))
+    ax.set(title='El aire ha mejorado desde 2016', xlabel='Año', ylabel=f'Partículas finas\n({UNIDAD})', ylim=(0, 30))
     ax.legend(fontsize=8)
     mostrar(fig)
 

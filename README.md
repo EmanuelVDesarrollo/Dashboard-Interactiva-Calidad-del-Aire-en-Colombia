@@ -16,7 +16,7 @@ El dashboard **no es un análisis nuevo**: presenta los mismos datos y conclusio
 
 ## Dashboard publicado
 
-👉 **[Abrir el dashboard]https://dashboard-interactiva-calidad-del-aire-en-colombia-ekv5h7p4v2k.streamlit.app/#3-validacion-estadistica-las-estaciones-fijas-y-las-temporales-miden-lo-mismo
+👉 **[Abrir el dashboard](https://dashboard-interactiva-calidad-del-aire-en-colombia-ekv5h7p4v2k.streamlit.app/)**
 
 ## Hallazgos principales
 
